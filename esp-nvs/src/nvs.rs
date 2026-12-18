@@ -9,6 +9,8 @@ use alloc::collections::{
 };
 use alloc::vec::Vec;
 
+use embedded_storage::nor_flash::NorFlash;
+
 use crate::error::Error;
 use crate::get::Get;
 use crate::page::{
@@ -16,7 +18,12 @@ use crate::page::{
     ThinPage,
     ThinPageState,
 };
-use crate::platform::Platform;
+use crate::platform::{
+    Crc,
+    Hal,
+    Platform,
+    SoftwareCrc,
+};
 use crate::raw::{
     ENTRIES_PER_PAGE,
     FLASH_SECTOR_SIZE,
@@ -35,8 +42,11 @@ use crate::{
 
 /// The Nvs struct keeps information about all pages in memory. Increases in size with
 /// the numer of pages in the partition.
-pub struct Nvs<T: Platform> {
-    pub(crate) hal: T,
+///
+/// `F` is the flash the partition lives on and `C` the [`Crc`] entries are checksummed with,
+/// [`SoftwareCrc`] unless picked with [`Nvs::with_crc`].
+pub struct Nvs<F: NorFlash, C: Crc = SoftwareCrc> {
+    pub(crate) hal: Hal<F, C>,
     pub(crate) base_address: usize,
     pub(crate) sectors: u16,
     pub(crate) faulted: bool,
@@ -51,7 +61,7 @@ pub struct Nvs<T: Platform> {
     pub(crate) legacy_blobs: Vec<(u8, Key)>,
 }
 
-impl<T: Platform> Nvs<T> {
+impl<F: NorFlash> Nvs<F> {
     /// Mimics the original C++ driver behavior and reads all sectors of the given partition to
     /// 1. Resolve all existing namespaces
     /// 2. Create a hashed key cache per page for quicker lookups
@@ -59,8 +69,19 @@ impl<T: Platform> Nvs<T> {
     /// 4. Cleanup of duplicated blobs or orphaned blob data
     ///
     /// Pages or entries with invalid CRC32 values are marked as corrupt and are erased when
-    /// necessary
-    pub fn new(partition_offset: usize, partition_size: usize, hal: T) -> Result<Nvs<T>, Error> {
+    /// necessary.
+    ///
+    /// Checksums with [`SoftwareCrc`]; [`Nvs::with_crc`] takes another [`Crc`].
+    pub fn new(partition_offset: usize, partition_size: usize, flash: F) -> Result<Nvs<F>, Error> {
+        Nvs::with_crc(partition_offset, partition_size, flash, SoftwareCrc)
+    }
+}
+
+impl<F: NorFlash, C: Crc> Nvs<F, C> {
+    /// [`Nvs::new`], checksumming with `C` instead of [`SoftwareCrc`], e.g.
+    /// `Nvs::with_crc(offset, size, flash, esp_nvs::platform::RomCrc)`. Only the type of `_crc`
+    /// matters.
+    pub fn with_crc(partition_offset: usize, partition_size: usize, flash: F, _crc: C) -> Result<Nvs<F, C>, Error> {
         if !partition_offset.is_multiple_of(FLASH_SECTOR_SIZE) {
             return Err(Error::InvalidPartitionOffset);
         }
@@ -82,12 +103,12 @@ impl<T: Platform> Nvs<T> {
         // The last byte is compared rather than the end, which is 2^32 at most and does not fit a
         // 32-bit usize. `end` is at least one sector here.
         match partition_offset.checked_add(partition_size) {
-            Some(end) if end <= hal.capacity() && end - 1 <= u32::MAX as usize => {}
+            Some(end) if end <= flash.capacity() && end - 1 <= u32::MAX as usize => {}
             _ => return Err(Error::InvalidPartitionSize),
         }
 
-        let mut nvs: Nvs<T> = Self {
-            hal,
+        let mut nvs: Nvs<F, C> = Self {
+            hal: Hal::new(flash),
             base_address: partition_offset,
             sectors: sectors as u16,
             namespaces: BTreeMap::new(),
@@ -115,7 +136,7 @@ impl<T: Platform> Nvs<T> {
     /// Both namespace and may have up to 15 characters.
     pub fn get<R>(&mut self, namespace: &Key, key: &Key) -> Result<R, Error>
     where
-        Nvs<T>: Get<R>,
+        Nvs<F, C>: Get<R>,
     {
         match Get::get(self, namespace, key) {
             Ok(val) => Ok(val),
@@ -136,7 +157,7 @@ impl<T: Platform> Nvs<T> {
     ///  * &[u8]: May span multiple pages, max size ~500kB
     pub fn set<R>(&mut self, namespace: &Key, key: &Key, value: R) -> Result<(), Error>
     where
-        Nvs<T>: Set<R>,
+        Nvs<F, C>: Set<R>,
     {
         if self.faulted {
             return Err(Error::FlashError);
@@ -263,12 +284,12 @@ impl<T: Platform> Nvs<T> {
         Ok(())
     }
 
-    /// Consume the NVS instance and return the underlying platform / HAL.
+    /// Consume the NVS instance and return the underlying flash.
     ///
     /// This is useful for extracting the flash data after writing entries
     /// (e.g. with [`crate::mem_flash::MemFlash`]).
-    pub fn into_inner(self) -> T {
-        self.hal
+    pub fn into_inner(self) -> F {
+        self.hal.flash
     }
 
     /// Returns detailed statistics about the NVS partition usage

@@ -11,6 +11,7 @@ use core::mem::size_of;
 
 #[cfg(feature = "defmt")]
 use defmt::trace;
+use embedded_storage::nor_flash::NorFlash;
 
 use crate::error::Error;
 use crate::error::Error::{
@@ -21,7 +22,7 @@ use crate::page::{
     ThinPage,
     ThinPageState,
 };
-use crate::platform::Platform;
+use crate::platform::Crc;
 use crate::raw::{
     Item,
     ItemData,
@@ -44,9 +45,10 @@ use crate::{
     raw,
 };
 
-impl<T> Nvs<T>
+impl<F, C> Nvs<F, C>
 where
-    T: Platform,
+    F: NorFlash,
+    C: Crc,
 {
     pub(crate) fn get_primitive(&mut self, namespace: &Key, key: &Key, type_: ItemType) -> Result<u64, Error> {
         #[cfg(feature = "defmt")]
@@ -98,7 +100,7 @@ where
         let mut data = page.load_referenced_data(&mut self.hal, item_index.0, &item)?;
 
         let crc = unsafe { item.data.sized.crc };
-        if crc != T::crc32(u32::MAX, &data) {
+        if crc != C::crc32(u32::MAX, &data) {
             return Err(Error::KeyNotFound);
         }
 
@@ -149,7 +151,7 @@ where
             // the end. Reading each chunk into a buffer of its own first, and copying it over from
             // there, cost a chunk's worth of heap on top of the blob.
             let size = size as usize;
-            let mut buf = vec![0u8; size + T::READ_SIZE];
+            let mut buf = vec![0u8; size + F::READ_SIZE];
             let mut offset = 0usize;
 
             for chunk in chunk_start..chunk_end {
@@ -177,7 +179,7 @@ where
                 }
 
                 let data_crc = unsafe { item.data.sized.crc };
-                if data_crc != T::crc32(u32::MAX, &buf[offset..offset + data_len]) {
+                if data_crc != C::crc32(u32::MAX, &buf[offset..offset + data_len]) {
                     return Err(Error::CorruptedData);
                 }
 
@@ -198,7 +200,7 @@ where
             let data = page.load_referenced_data(&mut self.hal, item_index.0, &item)?;
 
             let crc = unsafe { item.data.sized.crc };
-            if crc != T::crc32(u32::MAX, &data) {
+            if crc != C::crc32(u32::MAX, &data) {
                 return Err(Error::CorruptedData);
             }
 
@@ -219,9 +221,9 @@ where
 
         let page = self.pages.get_mut(page_index.0).unwrap();
 
-        page.erase_item::<T>(&mut self.hal, item_index.0, item.span)?;
+        page.erase_item(&mut self.hal, item_index.0, item.span)?;
         if self.purge {
-            page.purge_entries::<T>(&mut self.hal, item_index.0, item.span)?;
+            page.purge_entries(&mut self.hal, item_index.0, item.span)?;
         }
 
         // If we deleted a BLOB_IDX we need to delete all associated BLOB_DATA entries
@@ -314,7 +316,7 @@ where
                 Err(_) => return Ok(false),
             };
 
-            if sized.crc != T::crc32(u32::MAX, &chunk_data) {
+            if sized.crc != C::crc32(u32::MAX, &chunk_data) {
                 return Ok(false);
             }
 
@@ -432,7 +434,7 @@ where
         // safe since we just pushed before
         page = self.pages.pop().unwrap();
 
-        let written = page.write_item::<T>(
+        let written = page.write_item(
             &mut self.hal,
             namespace_index,
             key,
@@ -502,7 +504,7 @@ where
                         let data = page.load_referenced_data(&mut self.hal, item_index.0, &item)?;
 
                         let crc = unsafe { item.data.sized.crc };
-                        if crc == T::crc32(u32::MAX, &buf) && data == buf {
+                        if crc == C::crc32(u32::MAX, &buf) && data == buf {
                             return Ok(());
                         }
                         Some((page_index, item_index))
@@ -525,15 +527,15 @@ where
             }
         };
 
-        match page.write_variable_sized_item::<T>(&mut self.hal, namespace_index, key, ItemType::Sized, None, &buf) {
+        match page.write_variable_sized_item(&mut self.hal, namespace_index, key, ItemType::Sized, None, &buf) {
             Ok(_) => {}
             Err(Error::PageFull) => {
-                let retired = page.mark_as_full::<T>(&mut self.hal);
+                let retired = page.mark_as_full(&mut self.hal);
                 self.pages.push(page);
                 retired?;
 
                 page = self.get_active_page()?;
-                let written = page.write_variable_sized_item::<T>(
+                let written = page.write_variable_sized_item(
                     &mut self.hal,
                     namespace_index,
                     key,
@@ -743,7 +745,7 @@ where
                     return Err(Error::FlashFull);
                 }
                 retired_a_page = true;
-                let retired = page.mark_as_full::<T>(&mut self.hal);
+                let retired = page.mark_as_full(&mut self.hal);
                 self.pages.push(page);
                 retired?;
                 continue;
@@ -775,7 +777,7 @@ where
             let fits_in_remaining_chunks = (MAX_BLOB_CHUNK_COUNT - 1 - chunk_count as usize) * MAX_BLOB_DATA_PER_PAGE;
             if !retired_a_page && remaining > fits_here + fits_in_remaining_chunks {
                 retired_a_page = true;
-                let retired = page.mark_as_full::<T>(&mut self.hal);
+                let retired = page.mark_as_full(&mut self.hal);
                 self.pages.push(page);
                 retired?;
                 continue;
@@ -783,7 +785,7 @@ where
 
             let data_len = cmp::min(fits_here, remaining);
 
-            match page.write_variable_sized_item::<T>(
+            match page.write_variable_sized_item(
                 &mut self.hal,
                 namespace_index,
                 key,
@@ -809,7 +811,7 @@ where
                         return Err(Error::FlashFull);
                     }
                     retired_a_page = true;
-                    let retired = page.mark_as_full::<T>(&mut self.hal);
+                    let retired = page.mark_as_full(&mut self.hal);
                     self.pages.push(page);
                     retired?;
                     continue;
@@ -826,7 +828,7 @@ where
         let item_data = raw::ItemData {
             blob_index: ItemDataBlobIndex::new(data.len() as u32, chunk_count, version_base),
         };
-        let written = page.write_item::<T>(
+        let written = page.write_item(
             &mut self.hal,
             namespace_index,
             key,
@@ -953,7 +955,7 @@ where
             ChunkIndex::BlobData(idx) => idx,
         };
 
-        let hash = Item::calculate_hash_ref(T::crc32, namespace_index, key, item_chunk_index);
+        let hash = Item::calculate_hash_ref(C::crc32, namespace_index, key, item_chunk_index);
 
         #[cfg(feature = "debug-logs")]
         println!("looking for hash {hash:?}");

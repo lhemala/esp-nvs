@@ -10,6 +10,7 @@ use defmt::{
     trace,
     warn,
 };
+use embedded_storage::nor_flash::NorFlash;
 
 use crate::blob::{
     BlobIndex,
@@ -21,7 +22,10 @@ use crate::page::{
     ThinPage,
     ThinPageState,
 };
-use crate::platform::Platform;
+use crate::platform::{
+    Crc,
+    Hal,
+};
 #[cfg(feature = "debug-logs")]
 use crate::raw::slice_with_nullbytes_to_str;
 use crate::raw::{
@@ -45,9 +49,10 @@ use crate::{
     Nvs,
 };
 
-impl<T> Nvs<T>
+impl<F, C> Nvs<F, C>
 where
-    T: Platform,
+    F: NorFlash,
+    C: Crc,
 {
     pub(crate) fn cleanup_dirty_blobs(&mut self, blob_index: BlobIndex) -> Result<(), Error> {
         #[cfg(feature = "defmt")]
@@ -127,7 +132,7 @@ where
             .iter_mut()
             .find(|page| page.header.sequence == index.page_sequence)
         {
-            page.erase_item::<T>(&mut self.hal, index.item_index, 1)?;
+            page.erase_item(&mut self.hal, index.item_index, 1)?;
         }
         self.delete_blob_data(namespace_index.0, key, chunk_start)
     }
@@ -268,7 +273,7 @@ where
     ///
     /// The headers are compared whole, CRC included, and for strings and chunks the CRC of the
     /// data is part of the header, so a newer value of the same key never passes for a copy.
-    fn page_is_copy_of(hal: &mut T, candidate: &ThinPage, source: &ThinPage) -> Result<bool, Error> {
+    fn page_is_copy_of(hal: &mut Hal<F, C>, candidate: &ThinPage, source: &ThinPage) -> Result<bool, Error> {
         for candidate_entry in &candidate.item_hash_list {
             let header = candidate.read_raw_entry(hal, candidate_entry.index)?;
             let mut found = false;
@@ -420,7 +425,7 @@ where
                     group.into_iter().take(keep_count)
                 {
                     let page = self.pages.get_mut(page_index).unwrap();
-                    page.erase_item::<T>(&mut self.hal, item_index, span)?;
+                    page.erase_item(&mut self.hal, item_index, span)?;
                     if let Some(chunk_start) = blob_version {
                         self.delete_blob_data(namespace_index.0, &key, chunk_start)?;
                     }
@@ -601,7 +606,7 @@ where
                 continue;
             }
 
-            if let Err(e) = target.copy_item_from::<T>(&mut self.hal, source, item_index as u8, &item) {
+            if let Err(e) = target.copy_item_from(&mut self.hal, source, item_index as u8, &item) {
                 self.pages.push(target);
                 return Err(e);
             }

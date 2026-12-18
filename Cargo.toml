@@ -1,6 +1,3 @@
 [workspace]
 members = ["esp-nvs", "esp-nvs-partition-tool"]
 resolver = "2"
-
-[profile.dev.package.esp-storage]
-opt-level = 3

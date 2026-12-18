@@ -167,13 +167,6 @@ impl embedded_storage::nor_flash::NorFlash for ErasedFlash {
     }
 }
 
-#[cfg(target_pointer_width = "64")]
-impl esp_nvs::platform::Crc for ErasedFlash {
-    fn crc32(init: u32, data: &[u8]) -> u32 {
-        esp_nvs::platform::software_crc32(init, data)
-    }
-}
-
 /// A partition may end exactly at 2^32, the end of the u32 flash address space, but not past it.
 ///
 /// On a 32-bit target the bound itself was computed as `u32::MAX as usize + 1`, which wrapped to 0
@@ -498,7 +491,7 @@ enum Value {
 }
 
 impl Value {
-    fn set<T: esp_nvs::platform::Platform>(&self, nvs: &mut esp_nvs::Nvs<T>, key: &Key) -> Result<(), Error> {
+    fn set<F: embedded_storage::nor_flash::NorFlash>(&self, nvs: &mut esp_nvs::Nvs<F>, key: &Key) -> Result<(), Error> {
         match self {
             Value::Primitive(value) => nvs.set(&namespace(), key, *value),
             Value::Str(value) => nvs.set(&namespace(), key, value.as_str()),
@@ -507,7 +500,7 @@ impl Value {
     }
 
     /// Whether `key` currently reads back as this value.
-    fn is_stored<T: esp_nvs::platform::Platform>(&self, nvs: &mut esp_nvs::Nvs<T>, key: &Key) -> bool {
+    fn is_stored<F: embedded_storage::nor_flash::NorFlash>(&self, nvs: &mut esp_nvs::Nvs<F>, key: &Key) -> bool {
         match self {
             Value::Primitive(value) => nvs.get::<u32>(&namespace(), key) == Ok(*value),
             Value::Str(value) => nvs.get::<String>(&namespace(), key).as_ref() == Ok(value),

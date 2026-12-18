@@ -1,9 +1,7 @@
 //! A minimal in-memory NOR flash implementation for host-side tooling and tests.
 //!
-//! [`MemFlash`] implements [`embedded_storage::nor_flash::NorFlash`] and
-//! [`crate::platform::Crc`], making it a fully functional [`crate::platform::Platform`]
-//! that can be used with [`crate::Nvs`] on any host platform without hardware
-//! dependencies.
+//! [`MemFlash`] implements [`embedded_storage::nor_flash::NorFlash`], so it can be used with
+//! [`crate::Nvs`] on any host platform without hardware dependencies.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -17,10 +15,6 @@ use embedded_storage::nor_flash::{
 };
 
 use crate::FLASH_SECTOR_SIZE;
-use crate::platform::{
-    Crc,
-    software_crc32,
-};
 
 const WORD_SIZE: usize = 4;
 
@@ -132,12 +126,6 @@ impl NorFlash for MemFlash {
             *target &= val;
         }
         Ok(())
-    }
-}
-
-impl Crc for MemFlash {
-    fn crc32(init: u32, data: &[u8]) -> u32 {
-        software_crc32(init, data)
     }
 }
 

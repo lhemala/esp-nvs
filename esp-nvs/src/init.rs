@@ -8,6 +8,10 @@ use core::ops::Not;
 
 #[cfg(feature = "defmt")]
 use defmt::trace;
+use embedded_storage::nor_flash::{
+    NorFlash,
+    ReadNorFlash,
+};
 
 use crate::Nvs;
 use crate::blob::{
@@ -21,7 +25,7 @@ use crate::page::{
     ThinPage,
     ThinPageState,
 };
-use crate::platform::Platform;
+use crate::platform::Crc;
 #[cfg(feature = "debug-logs")]
 use crate::raw::slice_with_nullbytes_to_str;
 use crate::raw::{
@@ -41,9 +45,10 @@ use crate::types::{
     VersionOffset,
 };
 
-impl<T> Nvs<T>
+impl<F, C> Nvs<F, C>
 where
-    T: Platform,
+    F: NorFlash,
+    C: Crc,
 {
     pub(crate) fn load_sectors(&mut self) -> Result<(), Error> {
         #[cfg(feature = "defmt")]
@@ -231,7 +236,7 @@ where
             ThinPageState::Full => (),
         }
 
-        if header.crc != header.calculate_crc32(T::crc32) {
+        if header.crc != header.calculate_crc32(C::crc32) {
             page.header.state = ThinPageState::Corrupt;
             return Ok(LoadPageResult::Empty(page));
         };
@@ -282,7 +287,7 @@ where
                     // erased and counted like one: left as it is, it
                     // is where the next item would be written, programmed on top of the leftovers,
                     // and both the new value and the old one it replaces would be lost.
-                    let calculated_crc = item.calculate_crc32(T::crc32);
+                    let calculated_crc = item.calculate_crc32(C::crc32);
                     if item.crc != calculated_crc || !span_fits_page {
                         page.set_entry_state(&mut self.hal, item_index as _, EntryMapState::Erased)?;
                         page.erased_entry_count += 1;
@@ -310,7 +315,7 @@ where
                             #[cfg(feature = "debug-logs")]
                             println!("encountered valid but EMPTY variable sized item at {item_index}");
                             let data_is_valid = match page.load_referenced_data(&mut self.hal, item_index, &item) {
-                                Ok(data) => T::crc32(u32::MAX, &data) == unsafe { item.data.sized.crc },
+                                Ok(data) => C::crc32(u32::MAX, &data) == unsafe { item.data.sized.crc },
                                 Err(Error::CorruptedData) => false,
                                 Err(e) => return Err(e),
                             };
@@ -345,7 +350,7 @@ where
                     }
                 }
                 EntryMapState::Written => {
-                    let calculated_crc = item.calculate_crc32(T::crc32);
+                    let calculated_crc = item.calculate_crc32(C::crc32);
                     if item.crc != calculated_crc || !span_fits_page {
                         #[cfg(feature = "debug-logs")]
                         println!(
@@ -435,7 +440,7 @@ where
             }
 
             page.item_hash_list.push(ItemHashListEntry {
-                hash: item.calculate_hash(T::crc32),
+                hash: item.calculate_hash(C::crc32),
                 index: item_index,
             });
 

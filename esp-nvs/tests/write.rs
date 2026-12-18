@@ -2583,7 +2583,7 @@ mod defrag {
     /// Overwrites a counter often enough that even the oldest page of a three page partition goes
     /// through defragmentation. That takes a while, since a page with fewer erased entries only
     /// wins once it is old enough.
-    fn churn<T: esp_nvs::platform::Platform>(nvs: &mut esp_nvs::Nvs<T>) {
+    fn churn<F: embedded_storage::nor_flash::NorFlash>(nvs: &mut esp_nvs::Nvs<F>) {
         for value in 0..6_000u32 {
             nvs.set(&Key::from_str("ns1"), &Key::from_str("counter"), value)
                 .unwrap();

@@ -30,20 +30,18 @@ This library is used in production, but nevertheless, there might be some kinks 
 
 ## Example
 
-esp-nvs requires an implementation of the `Platform` trait to provide access to flash storage and CRC32 (typically the
-ESP32 ROM CRC32 peripheral).
+esp-nvs runs on any flash implementing `embedded_storage::nor_flash::NorFlash`, e.g. `esp_storage::FlashStorage` or
+`FlashRegion` from `esp-bootloader-esp-idf`. On host, `esp_nvs::mem_flash::MemFlash` keeps the partition in memory.
 
-When using `esp_storage::FlashStorage`, enable the matching chip feature on **both** `esp-storage` and `esp-nvs`. The
-`esp-nvs` chip feature activates the `Crc` trait implementation for `FlashStorage` using the ROM CRC32 peripheral:
+Entries are checksummed with CRC32. `Nvs::new` computes it in software (`esp_nvs::platform::SoftwareCrc`). Enabling a
+chip feature adds `esp_nvs::platform::RomCrc`, which uses the CRC32 routine in the chip's ROM through `esp-rom-sys`;
+pass it to `Nvs::with_crc`. Any other `esp_nvs::platform::Crc` implementation works the same way.
 
 ```toml
 [dependencies]
-esp-storage = { version = "0.8.1", features = ["esp32c6"] }
-esp-nvs     = { version = "0.5.0", features = ["esp32c6"] }
+esp-storage = { version = "0.11", features = ["esp32c6", "embedded-storage"] }
+esp-nvs     = { version = "0.7", features = ["esp32c6"] }
 ```
-
-If you prefer a pure software CRC32 (no ROM dependency), provide your own `impl Crc for FlashStorage<'_>` using
-`esp_nvs::platform::software_crc32`.
 
 ```rust,ignore
 // TODO: Update the offsets according to your partition table definition.
@@ -52,6 +50,6 @@ let partition_size = 0x32000;
 
 let storage = esp_storage::FlashStorage::new(peripherals.FLASH);
 
-let mut nvs =
-    esp_nvs::Nvs::new(partition_offset, partition_size, storage).expect("failed to create nvs");
+let mut nvs = esp_nvs::Nvs::with_crc(partition_offset, partition_size, storage, esp_nvs::platform::RomCrc)
+    .expect("failed to create nvs");
 ```

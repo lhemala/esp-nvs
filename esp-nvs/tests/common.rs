@@ -243,12 +243,6 @@ impl NorFlash for Flash {
     }
 }
 
-impl esp_nvs::platform::Crc for Flash {
-    fn crc32(init: u32, data: &[u8]) -> u32 {
-        esp_nvs::platform::software_crc32(init, data)
-    }
-}
-
 /// A [`Flash`] behind a shared handle.
 ///
 /// `Nvs::new` takes ownership of the HAL, so with a plain [`Flash`] the backing buffer is
@@ -333,11 +327,5 @@ impl NorFlash for SharedFlash {
 
     fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), Self::Error> {
         self.0.borrow_mut().write(offset, bytes)
-    }
-}
-
-impl esp_nvs::platform::Crc for SharedFlash {
-    fn crc32(init: u32, data: &[u8]) -> u32 {
-        esp_nvs::platform::software_crc32(init, data)
     }
 }
