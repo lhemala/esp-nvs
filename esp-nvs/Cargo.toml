@@ -24,7 +24,10 @@ esp32h2 = ["dep:esp-rom-sys", "esp-rom-sys/esp32h2"]
 strum = { version = "0.27.1", default-features = false, features = ["derive"] }
 embedded-storage = "0.3.1"
 defmt = { version = "1.0.1", optional = true }
-esp-rom-sys = { version = "0.1.3", optional = true }
+# No upper bound: esp-rom-sys declares `links`, so a build can hold only one version of it, and a cap
+# would clash with the esp-hal a user is on as soon as that moves to a newer one. 0.1.0 does not
+# build anymore. If a future version drops `rom::crc::crc32_le`, users can implement `Crc` themselves.
+esp-rom-sys = { version = ">=0.1.1", optional = true }
 thiserror = { version = "2.0.0", default-features = false }
 
 [dev-dependencies]
